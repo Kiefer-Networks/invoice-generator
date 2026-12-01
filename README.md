@@ -136,6 +136,11 @@ invoices/quotes) and a **document file** (per invoice or quote). All
 field names are English, independent of the `language` used to render
 the document (`de`, `en`, `fr`, `es`, `it`, `nl`, `pt`).
 
+Unknown keys are an error, so a typo or a key of the pre-1.1 German
+schema (`mwst:`, `positionen:`, ...) stops the run instead of silently
+dropping data such as the VAT. Relative `logo` and `font` paths resolve
+against the file that sets them.
+
 ### Company config (`company.yaml`)
 
 ```yaml
@@ -229,6 +234,9 @@ company.yaml         # tracked, safe sample data
 company.local.yaml    # gitignored, your real data — created by you
 ```
 
+The override keeps the extension of its base file: `company.local.yaml`
+next to `company.yaml`, `company.local.toml` next to `company.toml`.
+
 `*.local.yaml`, `*.local.yml`, and `*.local.toml` are excluded via
 `.gitignore` by default (and `invoice init company` adds the pattern to
 an existing `.gitignore` automatically if it isn't there yet). This
@@ -307,6 +315,16 @@ to be used. If Chrome is unavailable, or `-fpdf` is specified, the built-in
 renderer creates the PDF. Either way the same XML is embedded after rendering.
 The standalone XML is saved only once the PDF was created.
 
+The XML is checked against the EN 16931 rules that config data can break:
+`-zugferd` requires `company.vat_id` (BR-CO-26), `invoice.due_date` or
+`payment_terms` (BR-CO-25), and non-negative item prices (BR-27; write a
+credit line as a negative quantity). The BIC is printed on the PDF but not
+written to the XML, because the BASIC profile has no element for it.
+
+The PDF itself is not converted to PDF/A-3 and carries no Factur-X XMP
+metadata. Receivers that read the embedded or standalone XML process the
+invoice; validators that check the hybrid PDF format reject it.
+
 Mandatory in Germany: reception since 2025, sending B2B from 2027–2028.
 
 Quotes are not e-invoices and cannot be generated with `-zugferd`.
@@ -345,6 +363,7 @@ internal/locale/      Language labels, number/currency/date formatting
 internal/render/      HTML template rendering + headless Chrome → PDF
 internal/pdfgen/      Built-in fpdf renderer (Chrome-free fallback)
 internal/zugferd/     Factur-X / ZUGFeRD CII XML generation
+internal/pdfattach/   Embeds the Factur-X XML into the rendered PDF
 internal/paperless/   Paperless-ngx REST API upload
 ```
 
@@ -372,12 +391,15 @@ policy and hardening details. In short:
 
 ## Contributing / CI
 
-Every push and pull request runs: `gofmt`/`go vet`, `golangci-lint`,
-the full test suite (with the race detector) on Linux/macOS/Windows,
-a 6-way cross-compilation check (linux/darwin/windows × amd64/arm64),
-a dependency-freshness gate, CodeQL, and `govulncheck`. Tagged releases
-(`vX.Y.Z`) are built and published automatically via GoReleaser, with
-checksums and build provenance attestations.
+Every push and pull request runs: `gofmt`, `go vet`, a `go mod tidy`
+and `go mod verify` check, `golangci-lint`, `actionlint` and `shellcheck`,
+the full test suite (with the race detector) on Linux/macOS/Windows with
+the current Go release plus the previous one on Linux, a GoReleaser
+snapshot build of every release target (linux/darwin/windows ×
+amd64/arm64, with archives, checksums and SBOMs), a dependency-freshness
+gate, CodeQL, gitleaks and `govulncheck`. Tagged releases (`vX.Y.Z`) are
+built and published automatically via GoReleaser, with checksums, SBOMs
+and build provenance attestations.
 
 ## License
 

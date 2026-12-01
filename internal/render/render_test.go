@@ -534,3 +534,40 @@ func TestCustomPrintFooterEmptyDefinitionSuppressesChromeFooter(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLQuoteHasNoInvoiceLabels(t *testing.T) {
+	cfg := sampleConfig()
+	cfg.Language = "de"
+	html, err := HTML(cfg, resolveLoc(cfg), config.DocQuote, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"Rechnungsdatum", "RECHNUNG AN"} {
+		if strings.Contains(html, label) {
+			t.Errorf("quote contains invoice label %q", label)
+		}
+	}
+	for _, label := range []string{"Angebotsdatum", "ANGEBOT AN"} {
+		if !strings.Contains(html, label) {
+			t.Errorf("quote lacks %q", label)
+		}
+	}
+}
+
+func TestHTMLLabelsTaxNumberAndStatus(t *testing.T) {
+	cfg := sampleConfig()
+	cfg.Language = "fr"
+	cfg.Company.VatID = ""
+	cfg.Company.TaxNumber = "12/345/67890"
+	data := PrepareTplData(cfg, resolveLoc(cfg), config.DocInvoice)
+	if data.TaxIDLabel != "N° fiscal" {
+		t.Errorf("TaxIDLabel = %q: a tax number is not a VAT ID", data.TaxIDLabel)
+	}
+	html, err := HTML(cfg, resolveLoc(cfg), config.DocInvoice, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, ">Statut<") {
+		t.Error("status label is not localized")
+	}
+}

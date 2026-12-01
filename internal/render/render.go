@@ -59,6 +59,7 @@ type TplData struct {
 	CompanyEmail     string
 	CompanyPhone     string
 	TaxID            string
+	TaxIDLabel       string // LB.TaxID for a VAT ID, LB.TaxNumber for a tax number
 
 	// Invoice
 	InvNumber   string
@@ -128,7 +129,10 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 	dueDateValue := cfg.Invoice.DueDate
 	if docType == config.DocQuote {
 		title = lb.QuoteTitle
+		lb.InvoiceTitle = lb.QuoteTitle
 		lb.InvoiceNr = lb.QuoteNr
+		lb.InvoiceDate = lb.QuoteDate
+		lb.InvoiceTo = lb.QuoteTo
 		lb.DueDate = lb.ValidUntil
 		dueDateValue = cfg.Invoice.ValidUntil
 		if dueDateValue == "" {
@@ -154,9 +158,9 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 	}
 
 	// Tax ID
-	taxID := cfg.Company.VatID
+	taxID, taxIDLabel := cfg.Company.VatID, lb.TaxID
 	if taxID == "" {
-		taxID = cfg.Company.TaxNumber
+		taxID, taxIDLabel = cfg.Company.TaxNumber, lb.TaxNumber
 	}
 
 	// Customer lines: contact person, then the postal address as
@@ -182,7 +186,7 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 			Desc:  it.Description,
 			Det:   it.Details,
 			Qty:   loc.FormatQuantity(it.Quantity),
-			Price: loc.FormatCurrency(it.Price, curr),
+			Price: loc.FormatPrice(it.Price, curr),
 			Amt:   loc.FormatCurrency(amt, curr),
 		})
 	}
@@ -238,6 +242,7 @@ func PrepareTplData(cfg *config.Config, loc *locale.Locale, docType config.DocTy
 		CompanyEmail:     cfg.Company.Email,
 		CompanyPhone:     cfg.Company.Phone,
 		TaxID:            taxID,
+		TaxIDLabel:       taxIDLabel,
 
 		InvNumber:   string(cfg.Invoice.Number),
 		InvDate:     loc.FormatDate(cfg.Invoice.Date),
@@ -424,8 +429,8 @@ const footerTemplateSrc = `
     {{.CompanyPhone}}
   </div>
   <div style="flex:1;">
-    {{if .HasBank}}{{.BankName}} &middot; IBAN: {{.BankIBAN}}{{if .BankBIC}} &middot; BIC: {{.BankBIC}}{{end}}<br>{{end}}
-    {{if .TaxID}}{{.LB.TaxID}}: {{.TaxID}}{{end}}
+    {{if .HasBank}}{{if .BankName}}{{.BankName}} &middot; {{end}}IBAN: {{.BankIBAN}}{{if .BankBIC}} &middot; BIC: {{.BankBIC}}{{end}}<br>{{end}}
+    {{if .TaxID}}{{.TaxIDLabel}}: {{.TaxID}}{{end}}
   </div>
   <div style="text-align:right; white-space:nowrap;">
     {{.LB.Page}} <span class="pageNumber"></span>/<span class="totalPages"></span>
@@ -489,7 +494,7 @@ func customFooterHTML(data *TplData, tmplPath, configDir string) (string, error)
 // printToPDF's native template mechanism reserves its own margin box
 // as part of the same pagination pass, so it cannot collide with body
 // content the way the CSS approach did.
-func FromTemplate(cfg *config.Config, loc *locale.Locale, docType config.DocType, outputPath, tmplPath, configDir string) error {
+func FromTemplate(ctx context.Context, cfg *config.Config, loc *locale.Locale, docType config.DocType, outputPath, tmplPath, configDir string) error {
 	chrome := FindChrome()
 	if chrome == "" {
 		return ErrChromeNotFound
@@ -526,11 +531,11 @@ func FromTemplate(cfg *config.Config, loc *locale.Locale, docType config.DocType
 		allocOpts = append(allocOpts, chromedp.NoSandbox)
 	}
 
-	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), allocOpts...)
+	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, allocOpts...)
 	defer cancelAlloc()
 	browserCtx, cancelBrowser := chromedp.NewContext(allocCtx)
 	defer cancelBrowser()
-	ctx, cancel := context.WithTimeout(browserCtx, chromeTimeout)
+	runCtx, cancel := context.WithTimeout(browserCtx, chromeTimeout)
 	defer cancel()
 
 	const (
@@ -560,9 +565,9 @@ func FromTemplate(cfg *config.Config, loc *locale.Locale, docType config.DocType
 	)
 
 	var pdfBytes []byte
-	err = chromedp.Do(ctx, chromedp.Navigate(fileURL(tmpPath)))
+	err = chromedp.Do(runCtx, chromedp.Navigate(fileURL(tmpPath)))
 	if err == nil {
-		pdfBytes, err = chromedp.Run(ctx, chromedp.PrintToPDF(
+		pdfBytes, err = chromedp.Run(runCtx, chromedp.PrintToPDF(
 			chromedp.PDFHeaderTemplate("<span></span>"),
 			chromedp.PDFFooterTemplate(footerHTML),
 			chromedp.PDFPrintBackground(),
@@ -574,6 +579,8 @@ func FromTemplate(cfg *config.Config, loc *locale.Locale, docType config.DocType
 				p.GenerateDocumentOutline = new(false)
 			},
 			chromedp.PDFPaper(chromedp.PaperSize{Width: paperWidthIn, Height: paperHeightIn}),
+			// A4 unless the template's @page rule names another size.
+			chromedp.PDFPreferCSSPageSize(),
 			chromedp.PDFMargins(
 				marginTopMM/mmPerInch,
 				marginRightMM/mmPerInch,
@@ -583,7 +590,10 @@ func FromTemplate(cfg *config.Config, loc *locale.Locale, docType config.DocType
 		))
 	}
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+		if ctx.Err() != nil {
+			return fmt.Errorf("rendering PDF via Chrome cancelled: %w", ctx.Err())
+		}
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("rendering PDF via Chrome timed out after %s", chromeTimeout)
 		}
 		return fmt.Errorf("rendering PDF via Chrome failed: %w", err)

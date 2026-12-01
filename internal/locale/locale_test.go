@@ -222,3 +222,47 @@ func TestCountryName(t *testing.T) {
 		}
 	}
 }
+
+func TestLanguageCodesAreNormalized(t *testing.T) {
+	for _, code := range []string{"EN", "en-US", " en_GB "} {
+		if got := Get(code).Labels.InvoiceTitle; got != "Invoice" {
+			t.Errorf("Get(%q) title = %q, want English", code, got)
+		}
+		if !Supported(code) {
+			t.Errorf("Supported(%q) = false", code)
+		}
+	}
+	if Supported("xx") {
+		t.Error("Supported(xx) = true")
+	}
+	if got := CountryName("DE", "EN-us"); got != "Germany" {
+		t.Errorf("CountryName = %q", got)
+	}
+}
+
+func TestParseDateKeepsNativeLayoutWithFormatOverride(t *testing.T) {
+	// fr writes dd/mm; a display override must not make 05/03 read as 3 May.
+	loc := Resolve("fr", Formatting{DateFmt: "2 January 2006"})
+	got, err := loc.ParseDate("05/03/2026")
+	if err != nil || got.Month() != 3 || got.Day() != 5 {
+		t.Errorf("ParseDate = %v, %v; want 5 March", got, err)
+	}
+}
+
+func TestFormatPriceKeepsSubCentPrices(t *testing.T) {
+	de := Get("de")
+	for in, want := range map[float64]string{85: "85,00 €", 0.125: "0,125 €", 0.3456: "0,3456 €", 1.5: "1,50 €"} {
+		if got := de.FormatPrice(in, "EUR"); got != want {
+			t.Errorf("FormatPrice(%v) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFormatCurrencySigns(t *testing.T) {
+	if got := Get("de").FormatCurrency(-0.004, "EUR"); got != "0,00 €" {
+		t.Errorf("tiny negative = %q, want no minus", got)
+	}
+	if got := Get("en").FormatCurrency(-50, "USD"); got != "-$50.00" {
+		t.Errorf("negative before symbol = %q", got)
+	}
+}

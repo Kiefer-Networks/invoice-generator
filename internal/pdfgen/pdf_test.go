@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-pdf/fpdf"
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 
@@ -173,5 +174,20 @@ func TestGenerateTallRowBreaksAcrossFewPages(t *testing.T) {
 	// absolute positioning produced one page per remaining line (20+).
 	if pages > 6 {
 		t.Errorf("expected at most 6 pages, got %d", pages)
+	}
+}
+
+func TestWrapTextBreaksWordsWiderThanTheColumn(t *testing.T) {
+	pdf := fpdf.New("P", "mm", "A4", "")
+	pdf.SetFont("Helvetica", "", 7.5)
+	long := "see https://portal.example.com/projects/2026/customer-onboarding/ticket/INC-0000123456 now"
+	lines := wrapText(pdf, long, 40)
+	if strings.ReplaceAll(strings.Join(lines, ""), " ", "") != strings.ReplaceAll(long, " ", "") {
+		t.Fatalf("text lost: %q", lines)
+	}
+	for _, l := range lines {
+		if w := pdf.GetStringWidth(l); w > 40 {
+			t.Errorf("line %q is %.1f mm wide, column is 40", l, w)
+		}
 	}
 }

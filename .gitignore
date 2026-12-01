@@ -21,6 +21,8 @@ coverage.html
 *.pdf
 *.xml
 template.html
+# -html sidecars of generated invoices (customer data)
+/*.html
 
 # Local config overrides — never commit real company/bank data.
 # See README: "Local Config Overrides". Matches company.local.yaml,

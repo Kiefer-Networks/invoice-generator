@@ -42,17 +42,26 @@ type Labels struct {
 	// due-date labels above when rendering a quote rather than an invoice.
 	QuoteTitle string
 	QuoteNr    string
+	QuoteDate  string
+	QuoteTo    string
 	ValidUntil string
+
+	// TaxNumber labels the national tax number, shown when there is no
+	// VAT ID (TaxID labels the VAT ID).
+	TaxNumber string
 }
 
 // Locale defines formatting rules and labels for a language.
 type Locale struct {
-	Labels        Labels
-	DateFormat    string
-	DecimalSep    string
-	ThousandSep   string
-	CurrencyPos   string // "before" or "after"
-	CurrencySpace bool
+	Labels     Labels
+	DateFormat string
+	// nativeDateFormat is the language's own layout. Dates in a config are
+	// written in it even when format.date changes how they are printed.
+	nativeDateFormat string
+	DecimalSep       string
+	ThousandSep      string
+	CurrencyPos      string // "before" or "after"
+	CurrencySpace    bool
 }
 
 // Formatting carries locale formatting overrides taken from a config file.
@@ -77,7 +86,8 @@ var locales = map[string]*Locale{
 			Notes: "NOTIZEN", PaymentTerms: "ZAHLUNGSBEDINGUNGEN", PaymentMethods: "ZAHLUNGSMETHODEN",
 			BankAccount: "BANKVERBINDUNG", TaxID: "USt-IdNr.", TaxOverview: "Steuerübersicht",
 			Taxable: "Steuerpflichtig", TaxAmount: "Steuerbetrag", Page: "Seite",
-			QuoteTitle: "Angebot", QuoteNr: "Angebot Nr.", ValidUntil: "Gültig bis",
+			QuoteTitle: "Angebot", QuoteNr: "Angebot Nr.", ValidUntil: "Gültig bis", QuoteDate: "Angebotsdatum", QuoteTo: "ANGEBOT AN",
+			TaxNumber: "Steuernr.",
 		},
 		DateFormat: "02.01.2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -90,7 +100,8 @@ var locales = map[string]*Locale{
 			Notes: "NOTES", PaymentTerms: "PAYMENT TERMS", PaymentMethods: "PAYMENT METHODS",
 			BankAccount: "BANK ACCOUNT", TaxID: "Tax ID", TaxOverview: "Tax Overview",
 			Taxable: "Taxable", TaxAmount: "Tax Amount", Page: "Page",
-			QuoteTitle: "Quote", QuoteNr: "Quote No.", ValidUntil: "Valid Until",
+			QuoteTitle: "Quote", QuoteNr: "Quote No.", ValidUntil: "Valid Until", QuoteDate: "Quote Date", QuoteTo: "QUOTE FOR",
+			TaxNumber: "Tax No.",
 		},
 		DateFormat: "01/02/2006", DecimalSep: ".", ThousandSep: ",", CurrencyPos: "before", CurrencySpace: false,
 	},
@@ -103,7 +114,8 @@ var locales = map[string]*Locale{
 			Notes: "REMARQUES", PaymentTerms: "CONDITIONS DE PAIEMENT", PaymentMethods: "MODES DE PAIEMENT",
 			BankAccount: "COORDONNÉES BANCAIRES", TaxID: "N° TVA", TaxOverview: "Détail TVA",
 			Taxable: "Base HT", TaxAmount: "Montant TVA", Page: "Page",
-			QuoteTitle: "Devis", QuoteNr: "Devis n°", ValidUntil: "Valable jusqu'au",
+			QuoteTitle: "Devis", QuoteNr: "Devis n°", ValidUntil: "Valable jusqu'au", QuoteDate: "Date du devis", QuoteTo: "DEVIS POUR",
+			TaxNumber: "N° fiscal",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: " ", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -116,7 +128,8 @@ var locales = map[string]*Locale{
 			Notes: "NOTAS", PaymentTerms: "CONDICIONES DE PAGO", PaymentMethods: "MÉTODOS DE PAGO",
 			BankAccount: "CUENTA BANCARIA", TaxID: "NIF/CIF", TaxOverview: "Desglose de impuestos",
 			Taxable: "Base imponible", TaxAmount: "Cuota", Page: "Página",
-			QuoteTitle: "Presupuesto", QuoteNr: "Presupuesto #", ValidUntil: "Válido hasta",
+			QuoteTitle: "Presupuesto", QuoteNr: "Presupuesto #", ValidUntil: "Válido hasta", QuoteDate: "Fecha del presupuesto", QuoteTo: "PRESUPUESTO PARA",
+			TaxNumber: "N.º fiscal",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -129,7 +142,8 @@ var locales = map[string]*Locale{
 			Notes: "NOTE", PaymentTerms: "CONDIZIONI DI PAGAMENTO", PaymentMethods: "METODI DI PAGAMENTO",
 			BankAccount: "COORDINATE BANCARIE", TaxID: "P.IVA", TaxOverview: "Dettaglio IVA",
 			Taxable: "Imponibile", TaxAmount: "Imposta", Page: "Pagina",
-			QuoteTitle: "Preventivo", QuoteNr: "Preventivo n.", ValidUntil: "Valido fino al",
+			QuoteTitle: "Preventivo", QuoteNr: "Preventivo n.", ValidUntil: "Valido fino al", QuoteDate: "Data preventivo", QuoteTo: "PREVENTIVO PER",
+			TaxNumber: "Cod. fiscale",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -142,7 +156,8 @@ var locales = map[string]*Locale{
 			Notes: "OPMERKINGEN", PaymentTerms: "BETALINGSVOORWAARDEN", PaymentMethods: "BETAALMETHODEN",
 			BankAccount: "BANKREKENING", TaxID: "BTW-nr.", TaxOverview: "BTW-overzicht",
 			Taxable: "Belastbaar", TaxAmount: "BTW-bedrag", Page: "Pagina",
-			QuoteTitle: "Offerte", QuoteNr: "Offerte #", ValidUntil: "Geldig tot",
+			QuoteTitle: "Offerte", QuoteNr: "Offerte #", ValidUntil: "Geldig tot", QuoteDate: "Offertedatum", QuoteTo: "OFFERTE VOOR",
+			TaxNumber: "Fiscaal nr.",
 		},
 		DateFormat: "02-01-2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "before", CurrencySpace: true,
 	},
@@ -155,7 +170,8 @@ var locales = map[string]*Locale{
 			Notes: "NOTAS", PaymentTerms: "CONDIÇÕES DE PAGAMENTO", PaymentMethods: "MÉTODOS DE PAGAMENTO",
 			BankAccount: "DADOS BANCÁRIOS", TaxID: "NIF", TaxOverview: "Resumo IVA",
 			Taxable: "Base tributável", TaxAmount: "Valor IVA", Page: "Página",
-			QuoteTitle: "Orçamento", QuoteNr: "Orçamento #", ValidUntil: "Válido até",
+			QuoteTitle: "Orçamento", QuoteNr: "Orçamento #", ValidUntil: "Válido até", QuoteDate: "Data do orçamento", QuoteTo: "ORÇAMENTO PARA",
+			TaxNumber: "N.º fiscal",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -176,10 +192,25 @@ func SupportedLanguages() []string {
 // Get returns the locale for a language code, falling back to German
 // if the code is unknown.
 func Get(code string) *Locale {
-	if loc, ok := locales[code]; ok {
+	if loc, ok := locales[normalizeLang(code)]; ok {
 		return loc
 	}
 	return locales["de"]
+}
+
+// normalizeLang maps "EN", "en-US" or "de_DE" to the two-letter code.
+func normalizeLang(code string) string {
+	code = strings.ToLower(strings.TrimSpace(code))
+	if i := strings.IndexAny(code, "-_"); i > 0 {
+		code = code[:i]
+	}
+	return code
+}
+
+// Supported reports whether code names one of the supported languages.
+func Supported(code string) bool {
+	_, ok := locales[normalizeLang(code)]
+	return ok
 }
 
 // Resolve picks the base locale for cfg's language and applies any
@@ -192,6 +223,7 @@ func Resolve(language string, overrides Formatting) *Locale {
 	}
 	base := Get(code)
 	loc := *base // clone
+	loc.nativeDateFormat = base.DateFormat
 
 	if overrides.DateFmt != "" {
 		loc.DateFormat = overrides.DateFmt
@@ -279,7 +311,7 @@ func CountryName(code, lang string) string {
 	if code == "" {
 		return ""
 	}
-	if names, ok := countryNames[lang]; ok {
+	if names, ok := countryNames[normalizeLang(lang)]; ok {
 		if name, ok := names[code]; ok {
 			return name
 		}
@@ -302,12 +334,9 @@ func CurrencySymbol(code string) string {
 
 // FormatNumber formats a float with locale-specific separators.
 func (l *Locale) FormatNumber(f float64, decimals int) string {
-	neg := f < 0
-	if neg {
-		f = -f
-	}
 	mult := math.Pow(10, float64(decimals))
-	rounded := math.Round(f*mult) / mult
+	rounded := math.Round(math.Abs(f)*mult) / mult
+	neg := f < 0 && rounded != 0 // never "-0,00"
 	s := fmt.Sprintf("%.*f", decimals, rounded)
 
 	parts := strings.SplitN(s, ".", 2)
@@ -336,8 +365,30 @@ func (l *Locale) FormatNumber(f float64, decimals int) string {
 
 // FormatCurrency formats a monetary amount with symbol in the correct position.
 func (l *Locale) FormatCurrency(f float64, currencyCode string) string {
+	return l.formatMoney(f, 2, currencyCode)
+}
+
+// FormatPrice formats a unit price like FormatCurrency, but keeps the
+// decimals a sub-cent price needs (0.125 per kWh), see PriceDecimals.
+func (l *Locale) FormatPrice(f float64, currencyCode string) string {
+	return l.formatMoney(f, PriceDecimals(f), currencyCode)
+}
+
+// PriceDecimals is the number of decimals that shows a unit price exactly:
+// 2 for whole cents, up to 6 for sub-cent prices. Line totals use the exact
+// price, so a price rounded to cents would not add up to them.
+func PriceDecimals(f float64) int {
+	s := strings.TrimRight(strconv.FormatFloat(f, 'f', 6, 64), "0")
+	return max(len(s)-strings.IndexByte(s, '.')-1, 2)
+}
+
+func (l *Locale) formatMoney(f float64, decimals int, currencyCode string) string {
 	sym := CurrencySymbol(currencyCode)
-	num := l.FormatNumber(f, 2)
+	num := l.FormatNumber(f, decimals)
+	if l.CurrencyPos == "before" && strings.HasPrefix(num, "-") {
+		// "-$50.00", not "$-50.00"
+		sym, num = "-"+sym, num[1:]
+	}
 
 	if l.CurrencyPos == "before" {
 		if l.CurrencySpace {
@@ -385,8 +436,14 @@ func ParseDate(input string) (time.Time, error) {
 // Italian/Portuguese "05/03/2026" (5 March) matched the US layout and was
 // read as 3 May.
 func (l *Locale) ParseDate(input string) (time.Time, error) {
-	if t, err := time.Parse(l.DateFormat, strings.TrimSpace(input)); err == nil {
-		return t, nil
+	input = strings.TrimSpace(input)
+	for _, layout := range []string{l.DateFormat, l.nativeDateFormat} {
+		if layout == "" {
+			continue
+		}
+		if t, err := time.Parse(layout, input); err == nil {
+			return t, nil
+		}
 	}
 	return ParseDate(input)
 }

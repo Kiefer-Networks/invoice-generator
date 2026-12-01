@@ -153,6 +153,7 @@ thead th.r { text-align: right; }
 tbody tr { page-break-inside: avoid; }
 
 tbody td {
+    overflow-wrap: anywhere; /* a long URL must not push the amounts off the page */
     padding: 10px 12px;
     vertical-align: top;
     border-bottom: 1px solid var(--line);
@@ -163,6 +164,8 @@ td.r { text-align: right; font-variant-numeric: tabular-nums; }
 
 .d-title { color: var(--ink); }
 .d-sub { font-size: 9px; color: var(--soft); margin-top: 2px; }
+/* Keep the line breaks of multi-line config text, like the built-in renderer. */
+.d-sub, .note-text, .notice, .pay-note { white-space: pre-line; }
 .amt { font-weight: 600; color: var(--ink); }
 
 /* ===================== SUMMARY ===================== */
@@ -253,7 +256,7 @@ td.r { text-align: right; font-variant-numeric: tabular-nums; }
 
 <!-- One-line sender identity -->
 <div class="letterline">
-    <span class="company-name">{{ .CompanyName }}</span>{{ range .CompanyAddrLines }}, {{ . }}{{ end }}{{ if .TaxID }} &middot; {{ .LB.TaxID }}: {{ .TaxID }}{{ end }}
+    <span class="company-name">{{ .CompanyName }}</span>{{ range .CompanyAddrLines }}, {{ . }}{{ end }}{{ if .TaxID }} &middot; {{ .TaxIDLabel }}: {{ .TaxID }}{{ end }}
 </div>
 
 <!-- Bill to (left) + Invoice meta (right) -->
@@ -268,7 +271,7 @@ td.r { text-align: right; font-variant-numeric: tabular-nums; }
         <div class="m-row"><span class="l">{{ .LB.InvoiceDate }}</span><span class="v">{{ .InvDate }}</span></div>
         <div class="m-row"><span class="l">{{ .LB.DueDate }}</span><span class="v">{{ .DueDate }}</span></div>
         {{ if .Status }}
-        <div class="m-row"><span class="l">Status</span><span class="v"><span class="pill {{ .StatusClass }}">{{ .Status }}</span></span></div>
+        <div class="m-row"><span class="l">{{ .LB.Status }}</span><span class="v"><span class="pill {{ .StatusClass }}">{{ .Status }}</span></span></div>
         {{ end }}
     </div>
 </div>

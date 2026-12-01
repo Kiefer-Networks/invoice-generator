@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -425,7 +426,8 @@ func TestCLIChromeFailureIsAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 4 {
+	// company.yaml, invoice.yaml, .gitignore (from init) and the two outputs.
+	if len(entries) != 5 {
 		t.Errorf("failed run left extra files: %v", entries)
 	}
 }
@@ -488,15 +490,25 @@ func TestCLIOutputThroughSymlinkUpdatesTarget(t *testing.T) {
 	readFacturXPDF(t, target)
 }
 
-func TestCLIRefusesHTMLOverwritingThePDF(t *testing.T) {
+func TestCLISidecarsNeverOverwriteThePDF(t *testing.T) {
+	requireFonts(t)
 	dir := t.TempDir()
 	initConfigs(t, dir, "company", "invoice")
-	_, stderr, code := run(t, dir, "-company", "company.yaml", "-fpdf", "-html", "-o", "x.HTML", "invoice.yaml")
-	if code != 1 || !strings.Contains(stderr, "-html would overwrite the PDF") {
-		t.Fatalf("expected -html to be refused, got %d: %s", code, stderr)
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
-		t.Errorf("refused run wrote files: %v", entries)
+	// Only ".pdf" is stripped for sidecar names: "x.HTML" gets "x.HTML.html",
+	// and the dotted numbers below keep sidecars of their own.
+	for _, out := range []string{"x.HTML", "Rechnung 2026.001", "Rechnung 2026.002"} {
+		if stdout, stderr, code := run(t, dir, "-company", "company.yaml", "-fpdf", "-zugferd", "-html", "-o", out, "invoice.yaml"); code != 0 {
+			t.Fatalf("%s: generation failed: %s / %s", out, stdout, stderr)
+		}
+		pdf, err := os.ReadFile(filepath.Join(dir, out))
+		if err != nil || !strings.HasPrefix(string(pdf), "%PDF") {
+			t.Fatalf("%s is not the PDF (err %v)", out, err)
+		}
+		for _, sidecar := range []string{out + ".html", out + "_factur-x.xml"} {
+			if _, err := os.Stat(filepath.Join(dir, sidecar)); err != nil {
+				t.Errorf("missing sidecar: %v", err)
+			}
+		}
 	}
 }
 
@@ -537,5 +549,47 @@ func TestCLIRejectsExtraArguments(t *testing.T) {
 	_, stderr, code := run(t, dir, "a.yaml", "b.yaml")
 	if code == 0 || !strings.Contains(stderr, "expected one config file") {
 		t.Errorf("expected an error for two config files, got code=%d stderr=%s", code, stderr)
+	}
+}
+
+func TestCLILangFlagKeepsTheConfigsDateOrder(t *testing.T) {
+	requireFonts(t)
+	dir := t.TempDir()
+	initConfigs(t, dir, "company")
+	// A French file writes dd/mm/yyyy; -lang en must not read 05/03 as 3 May.
+	fr := "language: \"fr\"\ncustomer:\n  name: \"Client SARL\"\ninvoice:\n  number: \"F-1\"\n  date: \"05/03/2026\"\n  due_date: \"20/03/2026\"\nitems:\n  - description: \"Work\"\n    quantity: 1\n    price: 10\n"
+	if err := os.WriteFile(filepath.Join(dir, "facture.yaml"), []byte(fr), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "f.pdf")
+	if stdout, stderr, code := run(t, dir, "-company", "company.yaml", "-fpdf", "-zugferd", "-lang", "en", "-o", out, "facture.yaml"); code != 0 {
+		t.Fatalf("generation failed: %s / %s", stdout, stderr)
+	}
+	xml, err := os.ReadFile(filepath.Join(dir, "f_factur-x.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{">20260305<", ">20260320<"} {
+		if !strings.Contains(string(xml), want) {
+			t.Errorf("XML lacks date %s", want)
+		}
+	}
+}
+
+func TestParseInterspersedDoubleDash(t *testing.T) {
+	fs := flag.NewFlagSet("t", flag.ContinueOnError)
+	out := fs.String("o", "", "")
+	pos := parseInterspersed(fs, []string{"-o", "x.pdf", "--", "-a.yaml", "-o", "y"})
+	if *out != "x.pdf" || strings.Join(pos, " ") != "-a.yaml -o y" {
+		t.Errorf("o=%q positional=%q", *out, pos)
+	}
+}
+
+func TestCLIInitCreatesGitignoreForLocalOverrides(t *testing.T) {
+	dir := t.TempDir()
+	initConfigs(t, dir, "paperless")
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil || !strings.Contains(string(data), "*.local.yaml") {
+		t.Fatalf(".gitignore = %q, %v", data, err)
 	}
 }

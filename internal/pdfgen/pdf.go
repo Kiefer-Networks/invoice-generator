@@ -37,17 +37,51 @@ func wrapText(pdf *fpdf.Fpdf, text string, maxW float64) []string {
 		return []string{""}
 	}
 	var lines []string
-	current := words[0]
-	for _, word := range words[1:] {
-		test := current + " " + word
-		if pdf.GetStringWidth(test) <= maxW {
-			current = test
-		} else {
+	current := ""
+	for _, word := range words {
+		// A word wider than the column (a URL, a ticket ID) is broken by
+		// width; fpdf does not clip, so it would overprint the amounts.
+		for pdf.GetStringWidth(word) > maxW {
+			if current != "" {
+				lines = append(lines, current)
+				current = ""
+			}
+			n := fitRunes(pdf, word, maxW)
+			lines = append(lines, string([]rune(word)[:n]))
+			word = string([]rune(word)[n:])
+		}
+		switch {
+		case current == "":
+			current = word
+		case pdf.GetStringWidth(current+" "+word) <= maxW:
+			current += " " + word
+		default:
 			lines = append(lines, current)
 			current = word
 		}
 	}
 	return append(lines, current)
+}
+
+// fitRunes returns how many leading runes of word fit into maxW (at least 1).
+func fitRunes(pdf *fpdf.Fpdf, word string, maxW float64) int {
+	r := []rune(word)
+	n := 1
+	for n < len(r) && pdf.GetStringWidth(string(r[:n+1])) <= maxW {
+		n++
+	}
+	return n
+}
+
+// nonEmpty returns the parts that are not blank, for joining with separators.
+func nonEmpty(parts ...string) []string {
+	var out []string
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // statusColor returns the (background, text) RGB pair for a status pill,
@@ -128,11 +162,15 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	// quote equivalents, and use ValidUntil instead of DueDate.
 	docTitle := lb.InvoiceTitle
 	docNrLabel := lb.InvoiceNr
+	dateLabel := lb.InvoiceDate
+	toLabel := lb.InvoiceTo
 	dueDateLabel := lb.DueDate
 	dueDateValue := cfg.Invoice.DueDate
 	if docType == config.DocQuote {
 		docTitle = lb.QuoteTitle
 		docNrLabel = lb.QuoteNr
+		dateLabel = lb.QuoteDate
+		toLabel = lb.QuoteTo
 		dueDateLabel = lb.ValidUntil
 		dueDateValue = cfg.Invoice.ValidUntil
 		if dueDateValue == "" {
@@ -148,12 +186,16 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 		pdf.SetFont("inv", "", 6.5)
 		pdf.SetTextColor(150, 150, 150)
 		co := cfg.Company
-		line := fmt.Sprintf("%s  ·  %s, %s %s  ·  %s  ·  %s",
-			co.Name, co.Address, co.ZIP, co.City, co.Email, co.Phone)
+		addr := strings.Join(nonEmpty(co.Address, strings.TrimSpace(co.ZIP+" "+co.City)), ", ")
+		line := strings.Join(nonEmpty(co.Name, addr, co.Email, co.Phone), "  ·  ")
 		pdf.SetXY(lm, pageH-13)
 		pdf.CellFormat(cw, 3.5, line, "", 0, "C", false, 0, "")
 		if co.Bank.IBAN != "" {
-			bank := fmt.Sprintf("IBAN: %s  ·  BIC: %s  ·  %s", co.Bank.IBAN, co.Bank.BIC, co.Bank.Name)
+			bic := ""
+			if co.Bank.BIC != "" {
+				bic = "BIC: " + co.Bank.BIC
+			}
+			bank := strings.Join(nonEmpty("IBAN: "+co.Bank.IBAN, bic, co.Bank.Name), "  ·  ")
 			pdf.SetXY(lm, pageH-9.5)
 			pdf.CellFormat(cw, 3.5, bank, "", 0, "C", false, 0, "")
 		}
@@ -192,16 +234,16 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 
 	// ========== ONE-LINE SENDER IDENTITY ==========
 	companyAddrLines := config.AddressLines(cfg.Company.Address, cfg.Company.ZIP, cfg.Company.City, cfg.Company.Country, "", cfg.Language)
-	taxID := cfg.Company.VatID
+	taxID, taxIDLabel := cfg.Company.VatID, lb.TaxID
 	if taxID == "" {
-		taxID = cfg.Company.TaxNumber
+		taxID, taxIDLabel = cfg.Company.TaxNumber, lb.TaxNumber
 	}
 	letterline := cfg.Company.Name
 	for _, l := range companyAddrLines {
 		letterline += ", " + l
 	}
 	if taxID != "" {
-		letterline += "  ·  " + lb.TaxID + ": " + taxID
+		letterline += "  ·  " + taxIDLabel + ": " + taxID
 	}
 	pdf.SetFont("inv", "", 8)
 	pdf.SetTextColor(softR, softG, softB)
@@ -228,7 +270,7 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	pdf.SetFont("inv", "B", 9)
 	pdf.SetTextColor(inkR, inkG, inkB)
 	pdf.SetXY(lm, topY)
-	pdf.CellFormat(cw*0.5, 4.5, lb.InvoiceTo, "", 2, "L", false, 0, "")
+	pdf.CellFormat(cw*0.5, 4.5, toLabel, "", 2, "L", false, 0, "")
 
 	pdf.SetFont("inv", "", 10.5)
 	pdf.SetX(lm)
@@ -249,7 +291,7 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 	type detRow struct{ label, value string }
 	details := []detRow{
 		{docNrLabel, string(cfg.Invoice.Number)},
-		{lb.InvoiceDate, loc.FormatDate(cfg.Invoice.Date)},
+		{dateLabel, loc.FormatDate(cfg.Invoice.Date)},
 		{dueDateLabel, loc.FormatDate(dueDateValue)},
 	}
 	for _, d := range details {
@@ -360,7 +402,7 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 
 		x += colW[1]
 		pdf.SetXY(x, numY)
-		pdf.CellFormat(colW[2]-4, lineH, loc.FormatCurrency(item.Price, curr), "", 0, "R", false, 0, "")
+		pdf.CellFormat(colW[2]-4, lineH, loc.FormatPrice(item.Price, curr), "", 0, "R", false, 0, "")
 
 		x += colW[2]
 		pdf.SetXY(x, numY)
@@ -471,7 +513,7 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 		nY := pdf.GetY() + 2
 		if nY > pageH-30 {
 			pdf.AddPage()
-			nY = 10
+			nY = 14
 		}
 		pdf.SetXY(lm, nY)
 		pdf.SetFont("inv", "", 7)
@@ -513,7 +555,7 @@ func Generate(cfg *config.Config, loc *locale.Locale, docType config.DocType, ou
 		payY := pdf.GetY() + 5
 		if payY > pageH-30 {
 			pdf.AddPage()
-			payY = 10
+			payY = 14
 		}
 		pdf.SetXY(lm, payY)
 		pdf.SetFont("inv", "", 8)

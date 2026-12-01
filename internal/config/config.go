@@ -3,8 +3,10 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -13,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // ============================================================
@@ -220,8 +222,10 @@ func Load(path string) (*Config, error) {
 // assign keys that are present in the file, so decoding several files in
 // turn gives per-key precedence to the later file — including explicit
 // false/0/"" values, which a "fill empty fields" merge cannot express.
-// A relative logo path is resolved against the directory of the file that
-// set it.
+// Unknown keys are an error: a misspelled or pre-English key such as
+// "mwst:" would otherwise silently drop the VAT from the invoice.
+// Relative logo and font paths are resolved against the directory of the
+// file that set them.
 func decodeInto(cfg *Config, path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -235,21 +239,21 @@ func decodeInto(cfg *Config, path string) error {
 	if err != nil {
 		return err
 	}
-	prevLogo := cfg.Logo
+	prev := [...]string{cfg.Logo, cfg.Font.Regular, cfg.Font.Bold}
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".yaml", ".yml":
-		err = yaml.Unmarshal(data, cfg)
+		err = DecodeYAML(data, cfg)
 	case ".toml":
-		err = toml.Unmarshal(data, cfg)
+		err = decodeTOML(data, cfg)
 	default:
 		// Decode into a copy so a failed YAML attempt can't leave partial
 		// values behind before trying TOML.
 		attempt := *cfg
-		if yamlErr := yaml.Unmarshal(data, &attempt); yamlErr != nil {
+		if yamlErr := DecodeYAML(data, &attempt); yamlErr != nil {
 			attempt = *cfg
-			if tomlErr := toml.Unmarshal(data, &attempt); tomlErr != nil {
-				return fmt.Errorf("could not parse file as YAML or TOML")
+			if tomlErr := decodeTOML(data, &attempt); tomlErr != nil {
+				return fmt.Errorf("could not parse file as YAML (%v) or TOML (%v)", yamlErr, tomlErr)
 			}
 		}
 		*cfg = attempt
@@ -257,10 +261,56 @@ func decodeInto(cfg *Config, path string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Logo != prevLogo && cfg.Logo != "" && !filepath.IsAbs(cfg.Logo) {
-		cfg.Logo = filepath.Join(filepath.Dir(path), cfg.Logo)
+	dir := filepath.Dir(path)
+	for i, p := range []*string{&cfg.Logo, &cfg.Font.Regular, &cfg.Font.Bold} {
+		if *p != prev[i] && *p != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(dir, *p)
+		}
 	}
 	return nil
+}
+
+// DecodeYAML decodes data on top of v and rejects keys v has no field for.
+// An empty document is not an error.
+func DecodeYAML(data []byte, v any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
+// decodeTOML decodes data on top of cfg the way DecodeYAML does.
+// BurntSushi/toml fills an existing slice in place, so a later file's
+// items[i] kept every field it left out (e.g. details) from the earlier
+// file's items[i]; YAML always decodes fresh items.
+func decodeTOML(data []byte, cfg *Config) error {
+	var keys map[string]any
+	if err := toml.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	if _, ok := keys["items"]; ok {
+		cfg.Items = nil
+	}
+	md, err := toml.Decode(string(data), cfg)
+	if err != nil {
+		return err
+	}
+	return UndecodedError(md)
+}
+
+// UndecodedError reports TOML keys that have no matching config field.
+func UndecodedError(md toml.MetaData) error {
+	keys := md.Undecoded()
+	if len(keys) == 0 {
+		return nil
+	}
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		names[i] = k.String()
+	}
+	return fmt.Errorf("unknown key(s): %s", strings.Join(names, ", "))
 }
 
 // LocalOverridePath returns the conventional "local override" path for a

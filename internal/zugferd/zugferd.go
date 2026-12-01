@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/kiefer-networks/invoice-generator/internal/config"
@@ -15,7 +16,7 @@ import (
 
 // Unit code mapping: German + English unit names → UN/ECE Recommendation 20 codes
 var unitCodes = map[string]string{
-	"stunde": "HUR", "stunde(n)": "HUR", "stunden": "HUR", "h": "HUR",
+	"stunde": "HUR", "stunde(n)": "HUR", "stunden": "HUR", "h": "HUR", "std": "HUR", "std.": "HUR",
 	"stück": "C62", "stueck": "C62", "stk": "C62", "stk.": "C62",
 	"pauschal": "C62", "pausch.": "C62",
 	"tag": "DAY", "tag(e)": "DAY", "tage": "DAY",
@@ -55,8 +56,26 @@ func xmlEsc(s string) string {
 	return buf.String()
 }
 
+// compact drops the spaces of the printed IBAN format ("DE89 3704
+// ..."): the XML carries the electronic format that payment systems import.
+func compact(s string) string {
+	return strings.Join(strings.Fields(s), "")
+}
+
 func fmtAmount(f float64) string {
 	return fmt.Sprintf("%.2f", config.RoundCents(f))
+}
+
+// fmtPrice keeps a sub-cent unit price exact (BT-146 has no 2-decimal
+// limit), so price × quantity matches the line total computed from it.
+func fmtPrice(f float64) string {
+	return strconv.FormatFloat(f, 'f', locale.PriceDecimals(f), 64)
+}
+
+// code normalizes an ISO code (currency, country): the EN 16931 code lists
+// are upper case, while the PDF renderers accept "eur" or " de ".
+func code(s string) string {
+	return strings.ToUpper(strings.TrimSpace(s))
 }
 
 func fmtQuantity(f float64) string {
@@ -82,15 +101,15 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	closeTag := func(tag string) { ind--; w("</%s>", tag) }
 
 	// Defaults
-	currency := cfg.Currency
+	currency := code(cfg.Currency)
 	if currency == "" {
 		currency = "EUR"
 	}
-	sellerCountry := cfg.Company.Country
+	sellerCountry := code(cfg.Company.Country)
 	if sellerCountry == "" {
 		sellerCountry = "DE"
 	}
-	buyerCountry := cfg.Customer.Country
+	buyerCountry := code(cfg.Customer.Country)
 	if buyerCountry == "" {
 		buyerCountry = "DE"
 	}
@@ -101,6 +120,16 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	}
 	if cfg.VAT.Liable && cfg.VAT.Rate <= 0 {
 		return nil, fmt.Errorf("vat.rate must be greater than 0 when vat.liable is true (EN 16931 BR-S-05)")
+	}
+	// BR-CO-26: the seller needs an identifier the BASIC profile can carry;
+	// a tax number (schemeID FC) alone does not count.
+	if strings.TrimSpace(cfg.Company.VatID) == "" {
+		return nil, fmt.Errorf("company.vat_id is required for an e-invoice (EN 16931 BR-CO-26)")
+	}
+	for i, it := range cfg.Items {
+		if it.Price < 0 {
+			return nil, fmt.Errorf("items[%d].price must not be negative in an e-invoice (EN 16931 BR-27); use a negative quantity for a credit line", i+1)
+		}
 	}
 	loc := locale.Resolve(cfg.Language, locale.Formatting{DateFmt: cfg.Formatting.DateFmt})
 	issueDate, err := convertDate(loc, "date", cfg.Invoice.Date)
@@ -199,7 +228,7 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 
 		open("ram:SpecifiedLineTradeAgreement")
 		open("ram:NetPriceProductTradePrice")
-		w("<ram:ChargeAmount>%s</ram:ChargeAmount>", fmtAmount(ln.price))
+		w("<ram:ChargeAmount>%s</ram:ChargeAmount>", fmtPrice(ln.price))
 		closeTag("ram:NetPriceProductTradePrice")
 		closeTag("ram:SpecifiedLineTradeAgreement")
 
@@ -286,13 +315,9 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 		open("ram:SpecifiedTradeSettlementPaymentMeans")
 		w("<ram:TypeCode>58</ram:TypeCode>")
 		open("ram:PayeePartyCreditorFinancialAccount")
-		w("<ram:IBANID>%s</ram:IBANID>", xmlEsc(cfg.Company.Bank.IBAN))
+		w("<ram:IBANID>%s</ram:IBANID>", xmlEsc(compact(cfg.Company.Bank.IBAN)))
 		closeTag("ram:PayeePartyCreditorFinancialAccount")
-		if cfg.Company.Bank.BIC != "" {
-			open("ram:PayeeSpecifiedCreditorFinancialInstitution")
-			w("<ram:BICID>%s</ram:BICID>", xmlEsc(cfg.Company.Bank.BIC))
-			closeTag("ram:PayeeSpecifiedCreditorFinancialInstitution")
-		}
+		// No BIC (BT-86): the BASIC profile schema has no element for it.
 		closeTag("ram:SpecifiedTradeSettlementPaymentMeans")
 	}
 
@@ -315,6 +340,9 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	// Payment terms (BT-20) and due date (BT-9). EN 16931 BR-CO-25 requires
 	// at least one of them when an amount is due.
 	payTerms := strings.Join(strings.Fields(cfg.PayTerms), " ")
+	if grandTotal > 0 && dueDate == "" && payTerms == "" {
+		return nil, fmt.Errorf("invoice.due_date or payment_terms is required for an e-invoice with an amount due (EN 16931 BR-CO-25)")
+	}
 	if dueDate != "" || payTerms != "" {
 		open("ram:SpecifiedTradePaymentTerms")
 		if payTerms != "" {

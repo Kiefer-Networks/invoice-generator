@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"gopkg.in/yaml.v3"
 
 	"github.com/kiefer-networks/invoice-generator/internal/config"
 )
@@ -65,9 +64,12 @@ func decodeInto(cfg *Config, path string) error {
 		return err
 	}
 	if strings.ToLower(filepath.Ext(path)) == ".toml" {
-		err = toml.Unmarshal(data, cfg)
+		var md toml.MetaData
+		if md, err = toml.Decode(string(data), cfg); err == nil {
+			err = config.UndecodedError(md)
+		}
 	} else {
-		err = yaml.Unmarshal(data, cfg)
+		err = config.DecodeYAML(data, cfg)
 	}
 	if err != nil {
 		return fmt.Errorf("could not parse paperless config: %w", err)
@@ -173,9 +175,9 @@ type tagCreateResponse struct {
 	ID int `json:"id"`
 }
 
-// resolveOrCreateTag looks up a Paperless tag by exact name (case
-// sensitive match on the API's own case-insensitive filter, then
-// verified client-side) and creates it if it doesn't exist yet.
+// resolveOrCreateTag looks up a Paperless tag by name, ignoring case like
+// the API's name__iexact filter (re-checked client-side), and creates it if
+// it doesn't exist yet.
 func resolveOrCreateTag(ctx context.Context, client *http.Client, cfg *Config, name string) (int, error) {
 	lookupURL := apiURL(cfg.URL, "/api/tags/?name__iexact="+url.QueryEscape(name))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, lookupURL, nil)

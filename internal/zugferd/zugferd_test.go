@@ -205,3 +205,48 @@ func TestGenerateCIIRejectsLiableWithoutRate(t *testing.T) {
 		t.Error("expected error for liable VAT with rate 0 (BR-S-05)")
 	}
 }
+
+func TestGenerateCIIMatchesBASICAndCodeLists(t *testing.T) {
+	cfg := sampleConfig()
+	cfg.Currency = " eur"
+	cfg.Company.Country = "de"
+	cfg.Customer.Country = "at "
+	cfg.Company.Bank.IBAN = "DE89 3704 0044 0532 0130 00"
+	cfg.Items = []config.Item{{Description: "Power", Quantity: 1000, Unit: "Std.", Price: 0.125}}
+	out, err := GenerateCII(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"<ram:InvoiceCurrencyCode>EUR<", `currencyID="EUR"`,
+		"<ram:CountryID>DE<", "<ram:CountryID>AT<",
+		"<ram:IBANID>DE89370400440532013000<",
+		// price x quantity must give the line total: 0.125 x 1000 = 125.00
+		"<ram:ChargeAmount>0.125<", "<ram:LineTotalAmount>125.00<",
+		`unitCode="HUR"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("XML lacks %s", want)
+		}
+	}
+	// The BASIC schema has no element for the BIC (BT-86).
+	if strings.Contains(s, "BICID") {
+		t.Error("BASIC XML must not contain a BIC")
+	}
+}
+
+func TestGenerateCIIRejectsInvalidEInvoices(t *testing.T) {
+	cases := map[string]func(*config.Config){
+		"BR-CO-26": func(c *config.Config) { c.Company.VatID = ""; c.Company.TaxNumber = "12/345/67890" },
+		"BR-27":    func(c *config.Config) { c.Items[0].Price = -20 },
+		"BR-CO-25": func(c *config.Config) { c.Invoice.DueDate = ""; c.PayTerms = "" },
+	}
+	for rule, mutate := range cases {
+		cfg := sampleConfig()
+		mutate(cfg)
+		if _, err := GenerateCII(cfg); err == nil || !strings.Contains(err.Error(), rule) {
+			t.Errorf("%s: got %v, want an error naming the rule", rule, err)
+		}
+	}
+}

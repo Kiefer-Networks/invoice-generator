@@ -7,10 +7,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
+	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/kiefer-networks/invoice-generator/internal/config"
@@ -24,6 +29,18 @@ import (
 
 // version is set via -ldflags "-X main.version=..." at release build time.
 var version = "dev"
+
+// buildVersion returns the release version, or for `go install ...@v1.2.3`
+// and `go build` in a tagged checkout the module version Go recorded.
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return version
+}
 
 // ============================================================
 // CLI: Help
@@ -67,9 +84,9 @@ RENDERERS
 
 LOCAL CONFIG OVERRIDES
   Keep real company/bank data out of version control: next to
-  company.yaml, create company.local.yaml (or .toml) with the same
-  keys — it is loaded automatically and takes precedence over the
-  tracked template. Add "*.local.*" to .gitignore (done automatically
+  company.yaml, create company.local.yaml with the same keys (for
+  company.toml: company.local.toml) — it is loaded automatically and
+  takes precedence over the tracked template. Add "*.local.*" to .gitignore (done automatically
   by "invoice init company").
 
 LANGUAGES
@@ -153,13 +170,18 @@ EXAMPLES
 func parseInterspersed(fs *flag.FlagSet, args []string) []string {
 	var positional []string
 	for {
+		before := len(args)
 		_ = fs.Parse(args) // flag.ExitOnError already terminates the process on a parse error
-		args = fs.Args()
-		if len(args) == 0 {
+		rest := fs.Args()
+		if len(rest) == 0 {
 			return positional
 		}
-		positional = append(positional, args[0])
-		args = args[1:]
+		// fs.Parse consumed a "--": everything after it is positional.
+		if consumed := before - len(rest); consumed > 0 && args[consumed-1] == "--" {
+			return append(positional, rest...)
+		}
+		positional = append(positional, rest[0])
+		args = rest[1:]
 	}
 }
 
@@ -204,14 +226,15 @@ func writeTemplate(filename, content string) {
 	fmt.Printf("Template created: %s\n", filename)
 }
 
-// ensureGitignoreHasLocalOverridePattern appends the local-override and
-// personal-logo ignore patterns to a .gitignore in the current directory,
-// if one exists and doesn't already have them. Best-effort: silently
-// does nothing if there is no .gitignore or it can't be written.
+// ensureGitignoreHasLocalOverridePattern adds the local-override ignore
+// patterns to the .gitignore in the current directory, creating it if
+// needed, so the *.local.* files the init templates suggest for real bank
+// data and API keys stay out of version control. Best-effort: silently
+// does nothing if the file can't be read or written.
 func ensureGitignoreHasLocalOverridePattern() {
 	const marker = "*.local.yaml"
 	data, err := os.ReadFile(".gitignore")
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return
 	}
 	if strings.Contains(string(data), marker) {
@@ -219,7 +242,7 @@ func ensureGitignoreHasLocalOverridePattern() {
 	}
 	addition := "\n# Local config overrides — never commit real company/bank data\n" +
 		"*.local.yaml\n*.local.yml\n*.local.toml\n"
-	f, err := os.OpenFile(".gitignore", os.O_APPEND|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(".gitignore", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return
 	}
@@ -305,9 +328,16 @@ func handleGenerate(docType config.DocType, args []string) {
 		fmt.Printf("Using local override:  %s\n", overridePath)
 	}
 
+	// Dates are written in the config file's language; read them before
+	// -lang changes it, so "05/03/2026" in a French file stays 5 March.
+	normalizeDates(cfg)
+
 	// Override language
 	if *lang != "" {
 		cfg.Language = *lang
+	}
+	if cfg.Language != "" && !locale.Supported(cfg.Language) {
+		fmt.Fprintf(os.Stderr, "Note: unknown language %q, using German (supported: %s)\n", cfg.Language, strings.Join(locale.SupportedLanguages(), ", "))
 	}
 
 	// Defaults
@@ -327,6 +357,12 @@ func handleGenerate(docType config.DocType, args []string) {
 	if len(cfg.Items) == 0 {
 		fmt.Fprintln(os.Stderr, "Error: at least one position is required")
 		os.Exit(1)
+	}
+	for i, it := range cfg.Items {
+		if !isFinite(it.Quantity) || !isFinite(it.Price) {
+			fmt.Fprintf(os.Stderr, "Error: items[%d]: quantity and price must be numbers\n", i+1)
+			os.Exit(1)
+		}
 	}
 	if strings.TrimSpace(string(cfg.Invoice.Number)) == "" {
 		fmt.Fprintln(os.Stderr, "Error: invoice.number is required")
@@ -376,23 +412,23 @@ func handleGenerate(docType config.DocType, args []string) {
 		}
 	}
 
-	htmlPath := strings.TrimSuffix(out, filepath.Ext(out)) + ".html"
-	// EqualFold: case-insensitive file systems (macOS, Windows) would
-	// otherwise overwrite x.HTML with the sidecar too.
-	if *htmlOut && strings.EqualFold(htmlPath, out) {
-		fmt.Fprintf(os.Stderr, "Error: -html would overwrite the PDF %s; use an -o path that does not end in .html\n", out)
-		os.Exit(1)
-	}
+	stem := outputStem(out)
+	htmlPath := stem + ".html"
 
 	// Render and embed into a staging file that replaces out only once the
 	// PDF is complete: a failed run leaves the previous output and its
 	// sidecars untouched instead of an incomplete PDF without the e-invoice.
+	// Ctrl-C or a SIGTERM stops Chrome and the run, so the deferred cleanup
+	// of temp files (rendered HTML, browser profile, staging PDF) still runs.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	usedFpdf := *useFpdf
 	err = writeReplacing(out, func(pdfPath string) error {
 		if !usedFpdf {
 			// HTML template → Chrome → PDF. Only a missing browser falls
 			// back; a real Chrome failure must not silently swap the layout.
-			err := render.FromTemplate(cfg, loc, docType, pdfPath, *tmplPath, configDir)
+			err := render.FromTemplate(ctx, cfg, loc, docType, pdfPath, *tmplPath, configDir)
 			if errors.Is(err, render.ErrChromeNotFound) {
 				fmt.Fprintf(os.Stderr, "Note: %v\n", err)
 				fmt.Fprintln(os.Stderr, "Falling back to built-in renderer.")
@@ -411,12 +447,14 @@ func handleGenerate(docType config.DocType, args []string) {
 		// renderers, so the fallback can't drop the XML and every output
 		// gets the Factur-X /AF + /AFRelationship entries.
 		if *zugferdFlag {
-			if err := pdfattach.EmbedFacturX(context.Background(), pdfPath, zugferdXML); err != nil {
+			if err := pdfattach.EmbedFacturX(ctx, pdfPath, zugferdXML); err != nil {
 				return fmt.Errorf("could not embed ZUGFeRD XML: %w", err)
 			}
 		}
-		return nil
+		// Interrupted during a step that does not watch ctx: drop the PDF.
+		return ctx.Err()
 	})
+	stop()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -425,7 +463,7 @@ func handleGenerate(docType config.DocType, args []string) {
 	// Sidecars are written only after the PDF is in place, so a failed run
 	// never leaves a copy of the customer data that does not match a PDF.
 	if *zugferdFlag {
-		xmlPath := strings.TrimSuffix(out, filepath.Ext(out)) + "_factur-x.xml"
+		xmlPath := stem + "_factur-x.xml"
 		if err := writePrivate(xmlPath, zugferdXML); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not save XML: %v\n", err)
 		} else {
@@ -465,7 +503,7 @@ func handleGenerate(docType config.DocType, args []string) {
 			if overridePath != "" {
 				fmt.Printf("Using local override:  %s\n", overridePath)
 			}
-			title := strings.TrimSuffix(filepath.Base(out), filepath.Ext(out))
+			title := filepath.Base(stem)
 			if err := paperless.Upload(plCfg, out, title); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: paperless upload failed: %v\n", err)
 			} else {
@@ -501,7 +539,7 @@ func main() {
 	case "help", "-h", "--help":
 		showHelp()
 	case "version", "-v", "--version":
-		fmt.Printf("invoice %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("invoice %s (%s/%s)\n", buildVersion(), runtime.GOOS, runtime.GOARCH)
 	case "init":
 		handleInit(os.Args[2:])
 	case "quote", "angebot":
@@ -545,6 +583,34 @@ func writeReplacing(path string, write func(tmp string) error) error {
 		return err
 	}
 	return nil
+}
+
+// outputStem is out without a ".pdf" extension; sidecar names and the
+// Paperless title derive from it. Only ".pdf" is stripped: for -o
+// "Rechnung 2026.001" filepath.Ext is ".001", which made the sidecars of
+// 2026.001 and 2026.002 overwrite each other.
+func outputStem(out string) string {
+	if ext := filepath.Ext(out); strings.EqualFold(ext, ".pdf") {
+		return strings.TrimSuffix(out, ext)
+	}
+	return out
+}
+
+func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// normalizeDates rewrites the invoice dates to ISO 8601 using the config's
+// own language and format, so a later -lang cannot reinterpret them. A date
+// that does not parse is left as written (the renderers print it as is).
+func normalizeDates(cfg *config.Config) {
+	loc := locale.Resolve(cfg.Language, locale.Formatting{DateFmt: cfg.Formatting.DateFmt})
+	for _, d := range []*string{&cfg.Invoice.Date, &cfg.Invoice.DueDate, &cfg.Invoice.ValidUntil} {
+		if strings.TrimSpace(*d) == "" {
+			continue
+		}
+		if t, err := loc.ParseDate(*d); err == nil {
+			*d = t.Format("2006-01-02")
+		}
+	}
 }
 
 // writePrivate writes a file that contains customer/company PII and

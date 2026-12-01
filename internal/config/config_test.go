@@ -389,3 +389,43 @@ func TestFindFontsEnvOverride(t *testing.T) {
 		t.Errorf("FindFonts via env = (%q, %q), want (%q, %q)", gotReg, gotBold, reg, bold)
 	}
 }
+
+func TestLoadIntoTOMLItemsReplaceEarlierItems(t *testing.T) {
+	// BurntSushi/toml decodes into the existing slice; a later file's item
+	// must not inherit fields (here details) from the earlier file's item.
+	base := writeTempConfig(t, "invoice.toml", "[[items]]\ndescription = \"Sample\"\ndetails = \"internal note\"\nquantity = 1.0\nprice = 10.0\n")
+	if err := os.WriteFile(LocalOverridePath(base), []byte("[[items]]\ndescription = \"Real\"\nquantity = 2.0\nprice = 5.0\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	if _, err := LoadInto(cfg, base); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Items) != 1 || cfg.Items[0] != (Item{Description: "Real", Quantity: 2, Price: 5}) {
+		t.Errorf("items = %+v", cfg.Items)
+	}
+}
+
+func TestLoadRejectsUnknownKeys(t *testing.T) {
+	// e.g. the German schema before v1.1, which silently dropped the VAT.
+	for name, content := range map[string]string{
+		"company.yaml": "mwst:\n  pflichtig: true\n  satz: 19\n",
+		"company.toml": "[mwst]\nsatz = 19\n",
+	} {
+		if _, err := Load(writeTempConfig(t, name, content)); err == nil || !strings.Contains(err.Error(), "mwst") {
+			t.Errorf("%s: got %v, want an error naming mwst", name, err)
+		}
+	}
+}
+
+func TestRelativeFontPathsResolveAgainstConfigDir(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "b.ttf")
+	path := writeTempConfig(t, "company.yaml", "font:\n  regular: fonts/r.ttf\n  bold: '"+abs+"'\n")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(filepath.Dir(path), "fonts", "r.ttf"); cfg.Font.Regular != want || cfg.Font.Bold != abs {
+		t.Errorf("fonts = %q, %q", cfg.Font.Regular, cfg.Font.Bold)
+	}
+}
