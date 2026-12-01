@@ -593,3 +593,24 @@ func TestCLIInitCreatesGitignoreForLocalOverrides(t *testing.T) {
 		t.Fatalf(".gitignore = %q, %v", data, err)
 	}
 }
+
+func TestCLIReverseChargeInvoice(t *testing.T) {
+	requireFonts(t)
+	dir := t.TempDir()
+	initConfigs(t, dir, "company")
+	inv := "language: \"de\"\nvat:\n  reverse_charge: true\ncustomer:\n  name: \"Google Commerce Limited\"\n  address: \"Gordon House, Barrow Street\"\n  zip: \"D04 E5W5\"\n  city: \"Dublin 4\"\n  country: \"IE\"\n  vat_id: \"IE9825613N\"\ninvoice:\n  number: \"RC-1\"\n  date: \"30.11.2026\"\n  due_date: \"14.12.2026\"\nitems:\n  - description: \"App-Verkäufe November 2026\"\n    quantity: 1\n    price: 2.53\n"
+	if err := os.WriteFile(filepath.Join(dir, "rc.yaml"), []byte(inv), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "rc.pdf")
+	if stdout, stderr, code := run(t, dir, "-company", "company.yaml", "-fpdf", "-zugferd", "-html", "-o", out, "rc.yaml"); code != 0 {
+		t.Fatalf("generation failed: %s / %s", stdout, stderr)
+	}
+	html, err := os.ReadFile(filepath.Join(dir, "rc.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(html), "Steuerschuldnerschaft des Leistungsempfängers") || strings.Contains(string(html), "Steuer (19%)") {
+		t.Error("reverse charge invoice must carry the note and no VAT")
+	}
+}

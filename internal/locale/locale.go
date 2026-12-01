@@ -49,6 +49,9 @@ type Labels struct {
 	// TaxNumber labels the national tax number, shown when there is no
 	// VAT ID (TaxID labels the VAT ID).
 	TaxNumber string
+
+	// ReverseCharge is the invoice notice for vat.reverse_charge.
+	ReverseCharge string
 }
 
 // Locale defines formatting rules and labels for a language.
@@ -87,7 +90,8 @@ var locales = map[string]*Locale{
 			BankAccount: "BANKVERBINDUNG", TaxID: "USt-IdNr.", TaxOverview: "Steuerübersicht",
 			Taxable: "Steuerpflichtig", TaxAmount: "Steuerbetrag", Page: "Seite",
 			QuoteTitle: "Angebot", QuoteNr: "Angebot Nr.", ValidUntil: "Gültig bis", QuoteDate: "Angebotsdatum", QuoteTo: "ANGEBOT AN",
-			TaxNumber: "Steuernr.",
+			TaxNumber:     "Steuernr.",
+			ReverseCharge: "Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge).",
 		},
 		DateFormat: "02.01.2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -101,7 +105,8 @@ var locales = map[string]*Locale{
 			BankAccount: "BANK ACCOUNT", TaxID: "Tax ID", TaxOverview: "Tax Overview",
 			Taxable: "Taxable", TaxAmount: "Tax Amount", Page: "Page",
 			QuoteTitle: "Quote", QuoteNr: "Quote No.", ValidUntil: "Valid Until", QuoteDate: "Quote Date", QuoteTo: "QUOTE FOR",
-			TaxNumber: "Tax No.",
+			TaxNumber:     "Tax No.",
+			ReverseCharge: "Reverse charge: VAT to be accounted for by the recipient.",
 		},
 		DateFormat: "01/02/2006", DecimalSep: ".", ThousandSep: ",", CurrencyPos: "before", CurrencySpace: false,
 	},
@@ -115,7 +120,8 @@ var locales = map[string]*Locale{
 			BankAccount: "COORDONNÉES BANCAIRES", TaxID: "N° TVA", TaxOverview: "Détail TVA",
 			Taxable: "Base HT", TaxAmount: "Montant TVA", Page: "Page",
 			QuoteTitle: "Devis", QuoteNr: "Devis n°", ValidUntil: "Valable jusqu'au", QuoteDate: "Date du devis", QuoteTo: "DEVIS POUR",
-			TaxNumber: "N° fiscal",
+			TaxNumber:     "N° fiscal",
+			ReverseCharge: "Autoliquidation : TVA due par le preneur.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: " ", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -129,7 +135,8 @@ var locales = map[string]*Locale{
 			BankAccount: "CUENTA BANCARIA", TaxID: "NIF/CIF", TaxOverview: "Desglose de impuestos",
 			Taxable: "Base imponible", TaxAmount: "Cuota", Page: "Página",
 			QuoteTitle: "Presupuesto", QuoteNr: "Presupuesto #", ValidUntil: "Válido hasta", QuoteDate: "Fecha del presupuesto", QuoteTo: "PRESUPUESTO PARA",
-			TaxNumber: "N.º fiscal",
+			TaxNumber:     "N.º fiscal",
+			ReverseCharge: "Inversión del sujeto pasivo.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -143,7 +150,8 @@ var locales = map[string]*Locale{
 			BankAccount: "COORDINATE BANCARIE", TaxID: "P.IVA", TaxOverview: "Dettaglio IVA",
 			Taxable: "Imponibile", TaxAmount: "Imposta", Page: "Pagina",
 			QuoteTitle: "Preventivo", QuoteNr: "Preventivo n.", ValidUntil: "Valido fino al", QuoteDate: "Data preventivo", QuoteTo: "PREVENTIVO PER",
-			TaxNumber: "Cod. fiscale",
+			TaxNumber:     "Cod. fiscale",
+			ReverseCharge: "Inversione contabile.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},
@@ -157,7 +165,8 @@ var locales = map[string]*Locale{
 			BankAccount: "BANKREKENING", TaxID: "BTW-nr.", TaxOverview: "BTW-overzicht",
 			Taxable: "Belastbaar", TaxAmount: "BTW-bedrag", Page: "Pagina",
 			QuoteTitle: "Offerte", QuoteNr: "Offerte #", ValidUntil: "Geldig tot", QuoteDate: "Offertedatum", QuoteTo: "OFFERTE VOOR",
-			TaxNumber: "Fiscaal nr.",
+			TaxNumber:     "Fiscaal nr.",
+			ReverseCharge: "Btw verlegd.",
 		},
 		DateFormat: "02-01-2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "before", CurrencySpace: true,
 	},
@@ -171,7 +180,8 @@ var locales = map[string]*Locale{
 			BankAccount: "DADOS BANCÁRIOS", TaxID: "NIF", TaxOverview: "Resumo IVA",
 			Taxable: "Base tributável", TaxAmount: "Valor IVA", Page: "Página",
 			QuoteTitle: "Orçamento", QuoteNr: "Orçamento #", ValidUntil: "Válido até", QuoteDate: "Data do orçamento", QuoteTo: "ORÇAMENTO PARA",
-			TaxNumber: "N.º fiscal",
+			TaxNumber:     "N.º fiscal",
+			ReverseCharge: "Autoliquidação.",
 		},
 		DateFormat: "02/01/2006", DecimalSep: ",", ThousandSep: ".", CurrencyPos: "after", CurrencySpace: true,
 	},

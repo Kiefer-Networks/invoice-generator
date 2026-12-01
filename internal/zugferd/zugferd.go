@@ -118,7 +118,10 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	if invoiceID == "" {
 		return nil, fmt.Errorf("invoice.number is required for an e-invoice")
 	}
-	if cfg.VAT.Liable && cfg.VAT.Rate <= 0 {
+	if cfg.VAT.ReverseCharge && strings.TrimSpace(cfg.Customer.VatID) == "" {
+		return nil, fmt.Errorf("customer.vat_id is required for a reverse charge e-invoice (EN 16931 BR-AE-02)")
+	}
+	if cfg.VAT.Liable && !cfg.VAT.ReverseCharge && cfg.VAT.Rate <= 0 {
 		return nil, fmt.Errorf("vat.rate must be greater than 0 when vat.liable is true (EN 16931 BR-S-05)")
 	}
 	// BR-CO-26: the seller needs an identifier the BASIC profile can carry;
@@ -144,14 +147,13 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	}
 
 	// Tax settings
-	isExempt := !cfg.VAT.Liable
-	vatRate := cfg.VAT.Rate
-	if isExempt {
-		vatRate = 0
-	}
-	catCode := "S"
-	if isExempt {
-		catCode = "E"
+	// S: standard rate, AE: reverse charge, E: exempt (small business).
+	catCode, vatRate := "S", cfg.VAT.Rate
+	switch {
+	case cfg.VAT.ReverseCharge:
+		catCode, vatRate = "AE", 0
+	case !cfg.VAT.Liable:
+		catCode, vatRate = "E", 0
 	}
 
 	type lineData struct {
@@ -325,8 +327,11 @@ func GenerateCII(cfg *config.Config) ([]byte, error) {
 	open("ram:ApplicableTradeTax")
 	w("<ram:CalculatedAmount>%s</ram:CalculatedAmount>", fmtAmount(taxAmount))
 	w("<ram:TypeCode>VAT</ram:TypeCode>")
-	if isExempt {
+	if catCode != "S" {
 		reason := "VAT exempt pursuant to § 19 UStG (small business exemption)."
+		if catCode == "AE" {
+			reason = "Reverse charge"
+		}
 		if cfg.Notice != "" {
 			reason = cfg.Notice
 		}

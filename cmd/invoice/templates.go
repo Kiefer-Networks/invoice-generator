@@ -49,6 +49,7 @@ company:
 vat:
   liable: true            # false = small business (no VAT shown)
   rate: 19.0               # VAT rate in percent
+  # reverse_charge: true   # EU B2B: recipient owes the VAT (needs customer.vat_id)
 
 # Tax notice (small business exemption)
 # notice: "According to §19 UStG no VAT is charged."

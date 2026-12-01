@@ -368,7 +368,12 @@ func handleGenerate(docType config.DocType, args []string) {
 		fmt.Fprintln(os.Stderr, "Error: invoice.number is required")
 		os.Exit(1)
 	}
-	if cfg.VAT.Liable && cfg.VAT.Rate <= 0 {
+	if cfg.VAT.ReverseCharge && strings.TrimSpace(cfg.Customer.VatID) == "" {
+		// § 14a UStG: a reverse charge invoice names the customer's VAT ID.
+		fmt.Fprintln(os.Stderr, "Error: customer.vat_id is required when vat.reverse_charge is true")
+		os.Exit(1)
+	}
+	if cfg.VAT.Liable && !cfg.VAT.ReverseCharge && cfg.VAT.Rate <= 0 {
 		// Otherwise the PDF silently shows no VAT while the e-invoice
 		// declares standard-rated VAT at 0% (EN 16931 BR-S-05).
 		fmt.Fprintln(os.Stderr, "Error: vat.rate must be greater than 0 when vat.liable is true (set vat.liable: false for VAT-exempt invoices)")
@@ -383,6 +388,11 @@ func handleGenerate(docType config.DocType, args []string) {
 		CurrencyBefore: cfg.Formatting.CurrencyBefore,
 		CurrencySpace:  cfg.Formatting.CurrencySpace,
 	})
+	// The mandatory reverse charge note (§ 14a Abs. 5 UStG), unless the
+	// config words it itself.
+	if cfg.VAT.ReverseCharge && cfg.Notice == "" {
+		cfg.Notice = loc.Labels.ReverseCharge
+	}
 
 	// Output path: "YYYYMMDD; <sender company>; Rechnung <nr>.pdf" (or
 	// "Angebot <nr>" for a quote) — YYYYMMDD is the generation date, not

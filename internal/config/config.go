@@ -142,6 +142,10 @@ type FontCfg struct {
 type VATConfig struct {
 	Liable bool    `yaml:"liable" toml:"liable"`
 	Rate   float64 `yaml:"rate" toml:"rate"`
+	// ReverseCharge marks a B2B supply to another EU country (or another
+	// case of § 13b UStG) where the recipient owes the VAT: no VAT is
+	// charged, the customer's VAT ID is required.
+	ReverseCharge bool `yaml:"reverse_charge" toml:"reverse_charge"`
 }
 
 type FmtCfg struct {
@@ -187,7 +191,7 @@ func CalcNet(items []Item) float64 {
 
 // VATApplies reports whether VAT is charged under the given VAT config.
 func VATApplies(vat VATConfig) bool {
-	return vat.Liable && vat.Rate > 0
+	return vat.Liable && vat.Rate > 0 && !vat.ReverseCharge
 }
 
 // CalcTax computes the VAT amount for a net total under the given VAT config.

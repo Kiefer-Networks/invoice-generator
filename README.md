@@ -222,6 +222,22 @@ invoice:
 invoice quote -company company.yaml quote.yaml
 ```
 
+### Reverse charge
+
+For a B2B supply to a company in another EU country (for example app
+sales to Google Commerce Limited, Ireland), set in the invoice file:
+
+```yaml
+vat:
+  reverse_charge: true
+customer:
+  vat_id: "IE9825613N"   # required
+```
+
+The invoice then charges no VAT and prints "Steuerschuldnerschaft des
+Leistungsempfängers" (or the equivalent in the invoice language; a
+`notice:` replaces it). `-zugferd` writes VAT category AE.
+
 ## Local Config Overrides
 
 Commit a safe, sample `company.yaml` to version control, and keep your

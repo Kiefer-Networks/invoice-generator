@@ -250,3 +250,30 @@ func TestGenerateCIIRejectsInvalidEInvoices(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateCIIReverseCharge(t *testing.T) {
+	cfg := sampleConfig()
+	cfg.VAT.ReverseCharge = true
+	cfg.Customer.Country = "IE"
+	cfg.Customer.VatID = "IE9825613N"
+	out, err := GenerateCII(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"<ram:CategoryCode>AE<", "<ram:ExemptionReason>Reverse charge<",
+		"<ram:TaxTotalAmount currencyID=\"EUR\">0.00<", "<ram:GrandTotalAmount>850.00<",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("XML lacks %s", want)
+		}
+	}
+	if strings.Contains(s, "<ram:CategoryCode>S<") {
+		t.Error("reverse charge XML still has standard-rated lines")
+	}
+	cfg.Customer.VatID = ""
+	if _, err := GenerateCII(cfg); err == nil || !strings.Contains(err.Error(), "BR-AE-02") {
+		t.Errorf("missing customer VAT ID: got %v", err)
+	}
+}
