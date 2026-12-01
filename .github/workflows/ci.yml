@@ -6,141 +6,176 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch: {}
-  workflow_call: {} # allows release.yml to run the full test suite before releasing
+  workflow_call: {} # release.yml runs the full suite before it publishes
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  GO_VERSION: "1.26.x"
+  # Only a newer push to the same pull request cancels a run. Runs on main
+  # and on release tags always finish, so every commit keeps its result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  fmt-vet:
-    name: Format & Vet
+  checks:
+    name: Format, vet & modules
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - name: gofmt check
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: gofmt
         run: |
-          UNFORMATTED=$(gofmt -l .)
-          if [ -n "$UNFORMATTED" ]; then
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
             echo "The following files are not gofmt-formatted:"
-            echo "$UNFORMATTED"
+            echo "$unformatted"
             exit 1
           fi
       - name: go vet
         run: go vet ./...
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
+      - name: Module checksums match go.sum
+        run: go mod verify
 
   lint:
     name: Lint (golangci-lint)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - uses: golangci/golangci-lint-action@v9
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          version: v2.13.2 # v2 line — matches the v2 config schema in .golangci.yml
-          args: --timeout=5m
+          go-version: stable
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0 # v2 line, matches the v2 config schema in .golangci.yml
+
+  actionlint:
+    name: Lint workflows & scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      # actionlint also runs the runner's preinstalled shellcheck on every
+      # run: block; the step after it covers the standalone scripts.
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
 
   test:
-    name: Test (${{ matrix.os }})
-    needs: [fmt-vet]
+    name: Test (${{ matrix.os }}, Go ${{ matrix.go }})
+    needs: [checks]
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        go: [stable]
+        include:
+          # The previous Go release, which go.mod still supports.
+          - os: ubuntu-latest
+            go: oldstable
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
 
-      # Linux runners need a TTF font + Chrome installed for the built-in
-      # renderer and headless-Chrome tests to exercise real rendering
-      # instead of skipping. macOS/Windows runner images ship Chrome and
-      # a system Arial-equivalent font already.
-      - name: Install fonts + Chrome (Linux)
+      # The headless-Chrome and built-in renderer tests need Chrome and a
+      # TTF font to render for real instead of skipping. The Ubuntu image
+      # normally ships both, so apt only runs when one is missing.
+      # macOS/Windows images ship Chrome and an Arial-equivalent font.
+      - name: Chrome + fonts (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-liberation google-chrome-stable
+          if ! dpkg -s fonts-liberation google-chrome-stable >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-liberation google-chrome-stable
+          fi
           echo "INVOICE_CHROME=$(command -v google-chrome-stable)" >> "$GITHUB_ENV"
 
-      - name: Build
-        run: go build -v ./...
-
-      # Race detector needs cgo/a C toolchain. Ubuntu/macOS runners have
-      # one preinstalled; Windows runners generally don't by default, so
-      # that leg runs without -race but keeps full functional coverage.
+      # The race detector needs cgo and a C toolchain, which the Windows
+      # image does not set up for Go, so that leg runs without -race.
       - name: Test (race + coverage)
         if: runner.os != 'Windows'
-        run: go test ./... -race -covermode=atomic -coverprofile=coverage.out -v
-
+        run: go test ./... -race -covermode=atomic -coverprofile=coverage.out
       - name: Test (coverage)
         if: runner.os == 'Windows'
-        run: go test ./... -covermode=atomic -coverprofile=coverage.out -v
+        run: go test ./... -covermode=atomic -coverprofile=coverage.out
 
+      - name: Coverage summary
+        shell: bash
+        run: go tool cover -func=coverage.out | tail -n 1 >> "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-${{ matrix.os }}
+          name: coverage-${{ matrix.os }}-${{ matrix.go }}
           path: coverage.out
           retention-days: 14
 
-  build-matrix:
-    name: Cross-compile (${{ matrix.goos }}/${{ matrix.goarch }})
-    needs: [fmt-vet]
+  # Builds every release target (linux/darwin/windows x amd64/arm64) with the
+  # real GoReleaser config, including archives, checksums and SBOMs, so a
+  # broken release setup fails here and not after a tag is pushed.
+  release-dry-run:
+    name: Release dry run (GoReleaser snapshot)
+    needs: [checks]
+    # The release workflow runs the real GoReleaser right after this suite.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
-          - goos: windows
-            goarch: amd64
-          - goos: windows
-            goarch: arm64
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-        run: go build -o /dev/null ./cmd/invoice
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.57.2
+      - name: goreleaser check
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.3
+          args: check
+      - name: goreleaser release --snapshot
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.3
+          args: release --snapshot --clean
 
   dependency-freshness:
     name: Dependency freshness
+    # Upstream releases must not block a tag: the commit was checked on main.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
       - name: Fail if a direct dependency is outdated
         run: bash scripts/check-deps-fresh.sh

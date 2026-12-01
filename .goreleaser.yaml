@@ -2,7 +2,9 @@ version: 2
 
 before:
   hooks:
-    - go mod tidy
+    # Fail instead of rewriting go.mod/go.sum: a release must build exactly
+    # the module graph that CI tested.
+    - go mod tidy -diff
 
 builds:
   - id: invoice
@@ -10,6 +12,11 @@ builds:
     binary: invoice
     env:
       - CGO_ENABLED=0
+    # Reproducible builds: no local paths in the binary, and file times
+    # taken from the commit instead of the build machine's clock.
+    flags:
+      - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
     goos:
       - linux
       - darwin
@@ -53,6 +60,8 @@ release:
   github:
     owner: kiefer-networks
     name: invoice-generator
+  # A tag such as v1.2.0-rc.1 is published as a pre-release.
+  prerelease: auto
   footer: |
     ## Verifying this release
 
