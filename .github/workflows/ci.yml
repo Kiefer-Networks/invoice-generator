@@ -92,6 +92,11 @@ jobs:
           - os: ubuntu-latest
             go: oldstable
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        # PowerShell splits "-coverprofile=coverage.out" at the dot and
+        # writes the profile to "coverage".
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
